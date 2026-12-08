@@ -1,0 +1,145 @@
+
+<!DOCTYPE html>
+<html lang="sq">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<title>OKEY CLASSIC</title>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#123d32;color:white;font-family:Arial;text-align:center}
+main{max-width:500px;margin:auto;padding:25px 18px}
+h1{font-size:38px;letter-spacing:4px;margin-top:55px}
+.sub{color:#c9d9d1}
+.panel{background:#205446;border-radius:18px;padding:22px;margin-top:25px}
+input{width:100%;padding:16px;border:0;border-radius:10px;margin:8px 0;font-size:17px;text-align:center}
+button{width:100%;padding:16px;border:0;border-radius:10px;margin:7px 0;background:#e3bd65;color:#173d31;font-size:17px;font-weight:bold}
+button:disabled{opacity:.5}
+#status{margin:15px;color:#e3bd65}
+.players{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-top:20px}
+.player{background:#123d32;padding:18px;border-radius:12px}
+</style>
+</head>
+<body>
+<main>
+<h1>OKEY CLASSIC</h1>
+<p class="sub">Private room · 4 players</p>
+
+<section class="panel" id="lobby">
+<input id="nickname" placeholder="Shkruaj emrin tënd" maxlength="20">
+<button onclick="createRoom()">KRIJO DHOMË</button>
+<input id="roomCode" placeholder="Kodi i dhomës">
+<button onclick="joinRoom()">BASHKOHU</button>
+<div id="status">Mirë se erdhe!</div>
+</section>
+
+<section class="panel" id="waiting" hidden>
+<h2>DHOMA JOTE</h2>
+<h1 id="codeDisplay"></h1>
+<p>Dërgoja kodin tre shokëve.</p>
+<div class="players" id="players"></div>
+<button onclick="ready()">JAM GATI</button>
+<button onclick="startGame()">FILLO LOJËN</button>
+</section>
+</main>
+
+<script>
+const SUPABASE_URL = "https://lghmxtompkfhefanwrfb.supabase.co/rest/v1/";
+const SUPABASE_KEY = "sb_publishable_TpE0XZtiyU5CBCfKd2lgLA_V0tkY-ju";
+
+const db = window.supabase.createClient(
+  SUPABASE_URL, SUPABASE_KEY
+);
+
+let roomId = null;
+
+async function login(){
+  const {data,error} = await db.auth.getSession();
+  if(error) throw error;
+  if(!data.session){
+    const result = await db.auth.signInAnonymously();
+    if(result.error) throw result.error;
+  }
+}
+
+function message(text){
+  document.getElementById("status").textContent=text;
+}
+
+async function createRoom(){
+  try{
+    await login();
+    const name=document.getElementById("nickname").value.trim();
+    if(name.length<2) throw Error("Shkruaj emrin.");
+
+    const {data,error}=await db.rpc("create_private_room",{
+      p_nickname:name
+    });
+    if(error) throw error;
+    await openRoom(data[0].created_room_id,data[0].invite_code);
+  }catch(e){message(e.message)}
+}
+
+async function joinRoom(){
+  try{
+    await login();
+    const name=document.getElementById("nickname").value.trim();
+    const code=document.getElementById("roomCode").value.trim();
+    if(name.length<2 || !code) throw Error("Plotëso emrin dhe kodin.");
+
+    const {data,error}=await db.rpc("join_private_room",{
+      p_room_code:code,
+      p_nickname:name
+    });
+    if(error) throw error;
+    await openRoom(data[0].joined_room_id,data[0].invite_code);
+  }catch(e){message(e.message)}
+}
+
+async function openRoom(id,code){
+  roomId=id;
+  document.getElementById("lobby").hidden=true;
+  document.getElementById("waiting").hidden=false;
+  document.getElementById("codeDisplay").textContent=code;
+  await refreshPlayers();
+
+  db.channel("room-"+id)
+    .on("postgres_changes",{
+      event:"*",schema:"public",table:"room_players",
+      filter:"room_id=eq."+id
+    },refreshPlayers)
+    .subscribe();
+}
+
+async function refreshPlayers(){
+  const {data,error}=await db.from("room_players")
+    .select("nickname,seat,is_ready")
+    .eq("room_id",roomId)
+    .order("seat");
+  if(error) return;
+
+  document.getElementById("players").innerHTML=
+    [1,2,3,4].map(n=>{
+      const p=data.find(x=>x.seat===n);
+      return `<div class="player">${p?p.nickname:"Në pritje..."}<br>${p?(p.is_ready?"GATI":"Në pritje"):""}</div>`;
+    }).join("");
+}
+
+async function ready(){
+  const {error}=await db.rpc("set_player_ready",{
+    p_room_id:roomId,p_ready:true
+  });
+  if(error) message(error.message);
+  else message("Je gati!");
+}
+
+async function startGame(){
+  const {data,error}=await db.rpc("start_private_game",{
+    p_room_id:roomId
+  });
+  message(error?error.message:data);
+}
+</script>
+</body>
+</html>
